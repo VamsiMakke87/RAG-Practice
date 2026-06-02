@@ -8,3 +8,6 @@ chromadb
 sentence-transformers
 pypdf
 python-dotenv
+langchain-text-splitters
+pymupdf
+langchain-core
