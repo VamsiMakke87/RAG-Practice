@@ -176,60 +176,86 @@ print(f"Total vectors now: {vector_store._collection.count()}")
 
 ## Advanced: Conversational RAG with Memory
 
-```python
-from langchain_core.messages import HumanMessage, AIMessage
+**Note:** `create_history_aware_retriever` from LangChain 0.2.x is NOT available in 1.x. Use this LCEL approach instead.
 
-## Store chat history
+### Step 1: Imports
+```python
+from langchain_core.prompts import ChatPromptTemplate, MessagesPlaceholder
+from langchain_core.messages import HumanMessage, AIMessage
+from langchain_core.runnables import RunnablePassthrough
+from langchain_core.output_parsers import StrOutputParser
+```
+
+### Step 2: Create Question Reformulation Chain
+This reformulates follow-up questions (like "What are its types?") into standalone questions.
+
+```python
+contextualize_prompt = ChatPromptTemplate.from_messages([
+    ("system", "Given chat history and a question, reformulate it as a standalone question. Don't answer, just reformulate."),
+    MessagesPlaceholder("chat_history"),
+    ("human", "{question}")
+])
+
+reformulate_chain = contextualize_prompt | llm | StrOutputParser()
+```
+
+### Step 3: Build Conversational RAG Function
+```python
 chat_history = []
 
-## Create a conversational prompt
-conv_prompt = ChatPromptTemplate.from_template("""You are an assistant for question-answering tasks.
-Use the following pieces of retrieved context and chat history to answer the question.
-If you don't know the answer, just say that you don't know.
-
-Chat History:
-{chat_history}
-
-Context: {context}
-
-Question: {question}
-""")
-
-def format_chat_history(history):
-    formatted = []
-    for msg in history:
-        if isinstance(msg, HumanMessage):
-            formatted.append(f"Human: {msg.content}")
-        elif isinstance(msg, AIMessage):
-            formatted.append(f"AI: {msg.content}")
-    return "\n".join(formatted)
-
-## Conversational RAG chain
-conv_rag_chain = (
-    {
-        "context": retriever | format_docs,
-        "question": RunnablePassthrough(),
-        "chat_history": lambda x: format_chat_history(chat_history)
-    }
-    | conv_prompt
-    | llm
-    | StrOutputParser()
-)
-
-## Function to chat with memory
-def chat(question):
-    response = conv_rag_chain.invoke(question)
+def conversational_rag(question):
+    # Reformulate if there's history
+    if chat_history:
+        standalone_q = reformulate_chain.invoke({
+            "chat_history": chat_history,
+            "question": question
+        })
+    else:
+        standalone_q = question
     
-    # Update chat history
+    # Get answer using your existing rag_chain_with_sources
+    result = rag_chain_with_sources.invoke(standalone_q)
+    
+    # Update history
     chat_history.append(HumanMessage(content=question))
-    chat_history.append(AIMessage(content=response))
+    chat_history.append(AIMessage(content=result["answer"]))
     
-    return response
+    return result
+```
 
-# Example conversation
-print(chat("What is machine learning?"))
-print("\n---\n")
-print(chat("What are its main types?"))  # "its" refers to ML from previous question
+### Step 4: Test It
+```python
+# First question
+result1 = conversational_rag("What is machine learning?")
+print(f"Q: What is machine learning?")
+print(f"A: {result1['answer']}")
+
+# Follow-up - "its" refers to ML from previous question
+result2 = conversational_rag("What are its main types?")
+print(f"\nQ: What are its main types?")
+print(f"A: {result2['answer']}")
+```
+
+### How It Works
+```
+User: "What are its main types?"
+            │
+            ▼
+┌─────────────────────────────────┐
+│ reformulate_chain               │
+│ + chat_history                  │
+│ = "What are the main types of   │
+│    machine learning?"           │
+└─────────────────────────────────┘
+            │
+            ▼
+┌─────────────────────────────────┐
+│ rag_chain_with_sources          │
+│ (retriever + llm)               │
+└─────────────────────────────────┘
+            │
+            ▼
+        Answer + Sources
 ```
 
 ---
